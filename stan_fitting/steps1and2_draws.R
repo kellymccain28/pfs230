@@ -30,7 +30,7 @@ sims$spz_per_bite_median <- sims$spz_total *
   (step2_samples$floor_p[s] + step2_samples$mult[s] / (1 + sims$spz_total / step2_samples$scale[s]))
 sims$spz_per_bite <- rlnorm(n, log(sims$spz_per_bite_median), step2_samples$sigma[s])
 
-saveRDS(sims, 'stan_fitting/outputs/posterior_sims_steps1and2.rds')
+saveRDS(sims, 'stan_fitting/outputs/posterior_draws_steps1and2.rds')
 
 # Plot
 # ggplot(sims) +
