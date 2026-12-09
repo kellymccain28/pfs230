@@ -21,16 +21,20 @@ parameters {
 
 // transformed parameters
 transformed parameters {
+  // expected spz per bite
   vector[N] mu = to_vector(spz_total) .*
     ( floor_p[species] + mult[species] .* 1 ./
-    ( 1 + to_vector(spz_total) ./ scale[species] ) ); // mean of underlying normal distribution of log(spz_per_bite)
+    ( 1 + to_vector(spz_total) ./ scale[species] ) ); // wrong: mean of underlying normal distribution of log(spz_per_bite)
   // above uses vectorized form which is integers; vector allows for computations
+
+  // location of the lognormal on the log scale, chosen so that E[spz_per_bite] = mu
+  vector[N] meanlog = log(mu) - 0.5 * square(sigma);
 }
 
 // model to be estimated
 model {
   // vector[N] mu = to_vector(spz_total) .* ( floor_p + mult * 1 / ( 1 + to_vector(spz_total) / scale ) );
-  spz_per_bite ~ lognormal(log(mu), sigma);
+  spz_per_bite ~ lognormal(meanlog, sigma);
 
   floor_p ~ beta(1, 1.5); //
   scale ~ normal(40000, 10000);
@@ -44,10 +48,10 @@ generated quantities{
 
     // simulations for PPC
     array[N] real sim_spz_per_bite;
-    for ( i in 1:N ) sim_spz_per_bite[i] = lognormal_rng(log(mu[i]), sigma);
+    for ( i in 1:N ) sim_spz_per_bite[i] = lognormal_rng(meanlog[i], sigma);
 
     // log likelihood for comparison to other models
     vector[N] log_lik;
-    for ( i in 1:N ) log_lik[i] = lognormal_lpdf( spz_per_bite[i] | log(mu[i]), sigma );
+    for ( i in 1:N ) log_lik[i] = lognormal_lpdf( spz_per_bite[i] | meanlog[i], sigma );
 }
 
