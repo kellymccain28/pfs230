@@ -12,8 +12,8 @@ step2_fit <- readRDS('stan_fitting/outputs/step2/step2_fit_m1_both.rds')
 # Get posterior samples
 step1_samples <- rstan::extract(step1_fit, pars = c("beta", "alpha", "phi"))
 step2_samples <- rstan::extract(step2_fit, pars = c("floor_p", "mult", "scale", "sigma"))
-saveRDS(step1_samples, 'step1_postdraws.rds')
-saveRDS(step2_samples, 'step2_postdraws.rds')
+saveRDS(step1_samples, 'stan_fitting/outputs/step1_postdraws.rds')
+saveRDS(step2_samples, 'stan_fitting/outputs/step2_postdraws.rds')
 
 oocysts <- seq(1, 100)
 sims <- expand.grid(sim = 1:length(step1_samples$alpha),
