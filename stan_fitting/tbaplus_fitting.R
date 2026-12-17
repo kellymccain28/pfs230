@@ -1,6 +1,9 @@
 # Script to model the transmission blocking activity considering the transmission reducing activity (TBA+)
 # get discrete models then fit m and k parameters to be used in malariasimulation runs
 
+# NO LONGER UP TO DATE AS OF 11/12/2026
+
+
 # Bompard parameters for oocyst distribtuion
 mALL <- 0.000157   # NB mean
 rrALL <- 0.00000495 # NB dispersion (size)

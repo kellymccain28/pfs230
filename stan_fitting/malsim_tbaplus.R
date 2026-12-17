@@ -24,9 +24,15 @@ year = 365
 # m1_pars <- c(model = 'm1', m = 6.902878e-06, k = 4.633258e-07)
 # m2_pars <- c(model = 'm2', m = 7.209415e-05, k = 1.077945e-05)
 #updated parameters (9/11/2026) with more draws
+# m0_pars <- c(model = 'm0', m = mALL, k = rrALL)
+# m1_pars <- c(model = 'm1', m = 0.1829639, k = 0.009642682)
+# m2_pars <- c(model = 'm2', m = 8.392452e-05, k = 9.259975e-06)
+# updated model pars
+fits <- readRDS('stan_fitting/outputs/fitted_params_20261216.rds')
 m0_pars <- c(model = 'm0', m = mALL, k = rrALL)
-m1_pars <- c(model = 'm1', m = 0.1829639, k = 0.009642682)
-m2_pars <- c(model = 'm2', m = 8.392452e-05, k = 9.259975e-06)
+m1_pars <- c(model = 'm1', m = fits[fits$model == 'm1',]$m, k = fits[fits$model == 'm1',]$k)
+m2_pars <- c(model = 'm2', m = fits[fits$model == 'm2',]$m, k = fits[fits$model == 'm2',]$k)
+
 
 model_pars <- data.frame(rbind(m0_pars, m1_pars, m2_pars)) %>%
   mutate(m = as.numeric(m),
@@ -336,7 +342,7 @@ all_res <- bind_rows(results) %>%
   filter(year < 7) %>%
   mutate(scenario = paste(seasonality, paste0('cov', tbv_coverage), paste0(tbv_months_before_peak,'mo_'),
                           tbv_ages, sep = '_'))
-saveRDS(all_res, 'stan_fitting/outputs/scenarios/all_results_pop100k_202061120_0draws_3mtbv_booster_newmodels_covrange_daily.rds')
+saveRDS(all_res, 'stan_fitting/outputs/scenarios/all_results_pop100k_202061215_0draws_3mtbv_booster_newmodels_covrange_daily.rds')
 
 
 
@@ -351,7 +357,8 @@ m0_ref <- all_res %>%
          cases_m0 = cases_clinical,
          clinical_m0 = clinical,
          severe_m0 = severe,
-         cumul_clinical_m0 = cumul_clinical)
+         cumul_clinical_m0 = cumul_clinical,
+         lm_prevalence_2_10_m0 = lm_prevalence_2_10)
 
 notbv_ref <- all_res %>%
   filter(tbv_ages == 'noTBV') %>% #same as model == 'baseline'
@@ -359,7 +366,8 @@ notbv_ref <- all_res %>%
          cases_baseline = cases_clinical,
          clinical_baseline = clinical,
          severe_baseline = severe,
-         cumul_clinical_baseline = cumul_clinical)
+         cumul_clinical_baseline = cumul_clinical,
+         lm_prevalence_2_10_baseline = lm_prevalence_2_10)
 
 full <- all_res %>% ungroup() %>%
   filter(model != 'baseline') %>%
@@ -388,7 +396,8 @@ full <- all_res %>% ungroup() %>%
          n_tbv_doses, totaldoses,
          ca_clinical_perdose, cumul_ca_clinical_perdose,
          ca_clinical_vsm0_perdose, cumul_ca_vsm0_clinical_perdose,
-         lm_prevalence_2_10, infectivity,
+         lm_prevalence_2_10, lm_prevalence_2_10_baseline,
+         infectivity,
          cases_clinical, cases_baseline,cases_m0,
          clinical, clinical_m0, clinical_baseline,
          ca_clinical_vsm0, ca_clinical, ca_cases,
@@ -412,7 +421,7 @@ vars <- c('clinical', 'clinical_baseline', 'clinical_m0',
           'n_tbv_doses','totaldoses',
           'ca_clinical_perdose', 'cumul_ca_clinical_perdose',
           'ca_clinical_vsm0_perdose', 'cumul_ca_vsm0_clinical_perdose',
-          'lm_prevalence_2_10', 'infectivity',
+          'lm_prevalence_2_10', 'lm_prevalence_2_10_baseline', 'infectivity',
           'cases_clinical','cases_baseline','cases_m0',
           'ca_cases', 'ca_clinical', 'ca_clinical_vsm0',
           'cumul_ca_clinical', 'cumul_ca_vsm0_clinical',
@@ -426,7 +435,7 @@ sum_all <- summarise_cri(full, vars,
          age_group = factor(age_group, levels = c('0-5','5-15','15-200','0-200')))
 # timing <- full %>% distinct(scenario, tbv_timing)
 
-saveRDS(sum_all, 'stan_fitting/outputs/scenarios/summarized_allresults_pop100k_202061120_0draws_3mtbv_booster_newmodels_covrange_daily.rds')
+saveRDS(sum_all, 'stan_fitting/outputs/scenarios/summarized_allresults_pop100k_202061215_0draws_3mtbv_booster_newmodels_covrange_daily.rds')
 
 # 3. Plots for each scenario ----------------------------------------------------
 model_cols_named <- setNames(model_cols, c('m0', 'm1', 'm2'))
@@ -576,7 +585,7 @@ plots$`highly_seasonal_cov0.9_2.5mo__5+`
 
 
 
-# Run examples  ----
+# Run examples -- old ----
 proc_orig <- run_wtbaparams(m = mALL, k = rrALL, pop = 10000) %>%
   mutate(model = 'm0')
 proc_m1 <- run_wtbaparams(m = 0.3587039, k = 0.02142727, pop = 10000) %>% # from tbaplus_fitting.R (when doing rnbinom() draws)

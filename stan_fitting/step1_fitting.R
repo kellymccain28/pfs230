@@ -516,6 +516,7 @@ loo::loo_compare(list(saturatedboth = ll_satboth, linearboth = ll_linearboth,
 rethinking::compare(fit_satboth,fit_linearboth,fit_satbothint, fit_linearbothint, func = 'WAIC')
 #
 
+# use fit_satboth for the runs
 
 
 # Get posterior samples

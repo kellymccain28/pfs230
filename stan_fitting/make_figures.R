@@ -30,8 +30,11 @@ suppressPackageStartupMessages({
   library(cowplot)
 })
 
+# pull in calculate_TBA and tba_plus
+source('M:/Kelly/postdoc_JoeC/pfs230/stan_fitting/utils.R')
+
 # ---- 0. Configuration -------------------------------------------------------
-input_rds <- 'stan_fitting/outputs/scenarios/summarized_allresults_pop100k_202061120_0draws_3mtbv_booster_newmodels_covrange_daily.rds'
+input_rds <- 'stan_fitting/outputs/scenarios/summarized_allresults_pop100k_202061215_0draws_3mtbv_booster_newmodels_covrange_daily.rds'
 fig_dir   <- 'stan_fitting/outputs/figures'
 dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
 
@@ -113,49 +116,75 @@ save_fig <- function(p, name, width, height) {
 # ---- 1a. Model definitions (copied from the fitting script) ------------------
 mALL    <- 0.000157     # Bompard NB mean (oocysts per mosquito, zeros included)
 rrALL   <- 0.00000495   # Bompard NB dispersion (size)
-pinf_b0 <- 0.590076
+pinf_b0 <- 0.590076     # b0 from mrc-ide/deterministic-malaria-model, model_parameters.R
 
-f2 <- function(x, beta = 10263.54, alpha = 29.95) beta * x / (1 + x / alpha)
-g3 <- function(x, a = 49.61, b = 4980.93, c = 10143.51) a + b * (x^2 / (x^2 + c^2))
-g6 <- function(x, floor_p = 0, mult = 0.05, scale = 34289.7) x * (floor_p + mult * 1 / (1 + x / scale))
-h  <- function(x, baselineprob = 0.01, halfsat = 1000, steep = 1.5) {
-  baselineprob + (pinf_b0 - baselineprob) * (x^steep / (x^steep + halfsat^steep))
-}
+# fitted parameters for the oocyst -> SPZ -> P(infection) chain
+step1_fit <- readRDS('stan_fitting/step1_fit_sat_both.rds')
+step1pars <- as.data.frame(rstan::summary(
+  step1_fit,
+  pars = c('alpha','beta','phi'),
+  CrIs = c(0.2, 0.5, 0.9),
+  var_names = FALSE
+)$summary)
+step2_fit <- readRDS('stan_fitting/outputs/step2/step2_fit_m1_both.rds')
+step2pars <- as.data.frame(rstan::summary(
+  step2_fit,
+  pars = c('sigma','floor_p','scale','mult'),
+  CrIs = c(0.2, 0.5, 0.9),
+  var_names = FALSE
+)$summary)
 
-m0_fun <- function(x, b0 = pinf_b0) ifelse(x > 0, b0, 0)
-m1_raw <- function(x) ifelse(x == 0, 0, h(g3(f2(x, beta = 15000), a = 600, b = 1000, c = 20000),
-                                          steep = 1.8, baselineprob = 0.05, halfsat = 3000))
-m2_raw <- function(x) ifelse(x == 0, 0, h(g6(f2(x, beta = 35000), mult = 0.1, scale = 35000),
-                                          steep = 7, baselineprob = 0.01, halfsat = 2200))
+# (i) oocysts -> total SPZ
+f <- function(x,
+              beta  = step1pars['beta', 'mean'],
+              alpha = step1pars['alpha', 'mean']) beta * x / (1 + x / alpha)
+
+# (ii) total SPZ -> SPZ per bite
+g6 <- function(x,
+               floor_p = step2pars['floor_p', 'mean'],
+               mult    = step2pars['mult', 'mean'],
+               scale   = step2pars['scale', 'mean']) x * (floor_p + mult * 1 / (1 + x / scale))
+
+# (iii) SPZ per bite -> P(B-S infection)
+h1 <- function(x, ceiling = 0.7,  c50 = 1500, n = 3) ceiling * (x^n / (x^n + c50^n))
+h2 <- function(x, ceiling = 0.95, c50 = 2250, n = 8) ceiling * (x^n / (x^n + c50^n))
+
+m0 <- function(x, b0 = pinf_b0) ifelse(x > 0, b0, 0)
+m1_raw <- function(x) ifelse(x == 0, 0, h1(g6(f(x))))   # f -> g6 -> h1
+m2_raw <- function(x) ifelse(x == 0, 0, h2(g6(f(x))))   # f -> g6 -> h2
+
+# old:
+# f2 <- function(x, beta = 10263.54, alpha = 29.95) beta * x / (1 + x / alpha)
+# g3 <- function(x, a = 49.61, b = 4980.93, c = 10143.51) a + b * (x^2 / (x^2 + c^2))
+# g6 <- function(x, floor_p = 0, mult = 0.05, scale = 34289.7) x * (floor_p + mult * 1 / (1 + x / scale))
+# h  <- function(x, baselineprob = 0.01, halfsat = 1000, steep = 1.5) {
+#   baselineprob + (pinf_b0 - baselineprob) * (x^steep / (x^steep + halfsat^steep))
+# }
+#
+# m0 <- function(x, b0 = pinf_b0) ifelse(x > 0, b0, 0)
+# m1_raw <- function(x) ifelse(x == 0, 0, h(g3(f2(x, beta = 15000), a = 600, b = 1000, c = 20000),
+#                                           steep = 1.8, baselineprob = 0.05, halfsat = 3000))
+# m2_raw <- function(x) ifelse(x == 0, 0, h(g6(f2(x, beta = 35000), mult = 0.1, scale = 35000),
+#                                           steep = 7, baselineprob = 0.01, halfsat = 2200))
 
 # The Bompard NB is so over-dispersed that ~99.998% of mosquitoes have 0 oocysts, so the
 # distribution is shown for oocyst-POSITIVE mosquitoes. A TBV with TRA t thins oocysts
 # binomially, which keeps the NB form: O_tbv ~ NB(mean = mu*(1-t), size = k).
 # Using the analytic PMF avoids the Monte-Carlo noise of sampling 2e7 mosquitoes.
-j_max  <- 3000
+j_max  <- 1000
 j_vals <- 0:j_max
 j_pos  <- 1:j_max
 
-# P(O_tbv = j | O > 0) after a TBV with TRA t (j = 0: was positive, now fully blocked)
-dist_given_tra <- function(tra, mu = mALL, k = rrALL, j = j_vals) {
-  mu_t  <- mu * (1 - tra)
-  a     <- k * log(k / (k + mu_t))     # log P(O_tbv = 0)
-  b     <- k * log(k / (k + mu))       # log P(O = 0)
-  ppos  <- -expm1(b)                   # P(O > 0)
-  pj    <- dnbinom(j, size = k, mu = mu_t)
-  pj[j == 0] <- exp(b) * expm1(a - b)  # P(O_tbv = 0) - P(O = 0), numerically stable
-  pj / ppos
-}
+pmf <- dnbinom(j_pos, mu = mALL, size = rrALL)
 
-w <- dist_given_tra(0)[-1]             # P(O = j | O > 0), j = 1..j_max
-stopifnot(abs(sum(w) - 1) < 1e-6)
+m1_const <- sum(pmf * m0(j_pos)) / sum(pmf * m1_raw(j_pos))
+m2_const <- sum(pmf * m0(j_pos)) / sum(pmf * m2_raw(j_pos))
+
+m1_c <- function(x) ifelse(x == 0, 0, h1(g6(f(x))) * m1_const)
+m2_c <- function(x) ifelse(x == 0, 0, h2(g6(f(x))) * m2_const)
 
 # Scale m1/m2 so every model has the same mean P(inf) as m0 over the oocyst distribution
-m1_const <- sum(w * m0_fun(j_pos)) / sum(w * m1_raw(j_pos))
-m2_const <- sum(w * m0_fun(j_pos)) / sum(w * m2_raw(j_pos))
-m1_c <- function(x) m1_raw(x) * m1_const
-m2_c <- function(x) m2_raw(x) * m2_const
-model_funs <- list(m0 = m0_fun, m1 = m1_c, m2 = m2_c)
+model_funs <- list(m0 = m0, m1 = m1_c, m2 = m2_c)
 if (any(m1_c(j_pos) > 1) || any(m2_c(j_pos) > 1)) warning('P(inf) exceeds 1 for m1 and/or m2')
 
 
@@ -189,8 +218,8 @@ p_a <- ggplot(df_NB) +
   geom_ribbon(data = bands, aes(x = o, ymin = g3, ymax = g4), fill = tbvcov_cols[4], alpha = 0.4) +
   geom_vline(aes(xintercept = 0), color = 'grey70', linetype = 2) +
   geom_line(aes(x = o, y = cmf, color = tra), linewidth = 0.7) +
-  geom_point(aes(x = o, y = cmf, color = tra),
-             shape = 21, fill = 'white', size = 1.3, stroke = 0.5) +
+  # geom_point(aes(x = o, y = cmf, color = tra),
+  #            shape = 21, fill = 'white', size = 1.3, stroke = 0.5) +
   labs(x = 'Oocyst count',
        y = 'Cumulative mass function',
        color = NULL) +
@@ -223,7 +252,7 @@ p_a <- ggplot(df_NB) +
 # ---- Panel b: oocyst count -> P(infection) -----------------------------------
 x_grid  <- 1:30
 pinf_df <- tibble(oocysts = x_grid,
-                  m0 = m0_fun(x_grid),
+                  m0 = m0(x_grid),
                   m1 = m1_c(x_grid),
                   m2 = m2_c(x_grid)) %>%
   pivot_longer(-oocysts, names_to = 'model', values_to = 'pinf') %>%
@@ -238,7 +267,7 @@ p_b <- ggplot(pinf_df, aes(x = oocysts, y = pinf, colour = model)) +
   # annotate('text', x = sqrt(q05 * q95), y = Inf, vjust = 1.3, size = 2.1, colour = 'grey30',
   #          lineheight = 0.9, label = 'central 90% of\noocyst-positive\nmosquitoes') +
   geom_line(linewidth = 0.7) +
-  geom_point(shape = 21, fill = 'white', size = 1.3, stroke = 0.5) +
+  # geom_point(shape = 21, fill = 'white', size = 1.3, stroke = 0.5) +
   scale_col_model(model_ids) +
   scale_x_log10(breaks = c(1, 3, 10, 30, 100), expand = expansion(mult = c(0.02, 0.02))) +
   scale_y_continuous(limits = c(0, NA), expand = expansion(mult = c(0.01, 0.06))) +
@@ -247,26 +276,20 @@ p_b <- ggplot(pinf_df, aes(x = oocysts, y = pinf, colour = model)) +
 
 # ---- Panel c: TRA -> TBA+ ------------------------------------------------------
 # Mechanistic TBA+ for each model (exact expectation over the oocyst distribution)
-tba_plus <- function(tra, model_fun, mu = mALL, k = rrALL) {
-  mf    <- model_fun(j_pos)
-  denom <- sum(dnbinom(j_pos, size = k, mu = mu) * mf)
-  sapply(tra, function(t) 1 - sum(dnbinom(j_pos, size = k, mu = mu * (1 - t)) * mf) / denom)
-}
+# tba_plus <- function(tra, model_fun, mu = mALL, k = rrALL) {
+#   mf    <- model_fun(j_pos)
+#   denom <- sum(dnbinom(j_pos, size = k, mu = mu) * mf)
+#   sapply(tra, function(t) 1 - sum(dnbinom(j_pos, size = k, mu = mu * (1 - t)) * mf) / denom)
+# }
 
-# NB approximation used inside malariasimulation
-calculate_TBA <- function(tra, mx, k) {
-  offset <- (k / (k + mx)) ^ k;
-  scale <- 1. / (1. - offset);
-  tra_transformation <- (k / (k + mx * (1 - tra))) ^ k;
-  scale * (tra_transformation - offset)
-}
 
-# (m, k) passed to malariasimulation -- keep in sync with the scenario script
-# the second ones in the list below are from the dnbinom exact solution using tba_plus() isntead of the rnbinom draws - wrong i think (but extremely similar output to below)
-# first ones in list now are those fitted to sims with 20 reps in tbaplus_fitting.R script
+# (m, k) passed to malariasimulation
+# the third ones in the list below are from the dnbinom exact solution using tba_plus() isntead of the rnbinom draws - wrong i think (but extremely similar output to below)
+# second ones in list now are those fitted to sims with 20 reps in tbaplus_fitting.R script
+fitted_pars <- readRDS('stan_fitting/outputs/fitted_params_20261216.rds')
 model_pars <- tibble(model = model_ids,
-                     m = c(mALL, 0.1829639,8.392452e-05),#3.088107e-05, 8.257316e-05),  #6.902878e-06, 7.209415e-05),
-                     k = c(rrALL, 0.009642682,9.259975e-06))#1.648756e-06, 9.411515e-06))#4.633258e-07, 1.077945e-05))
+                     m = c(mALL, fitted_pars[fitted_pars$model=='m1',]$m, fitted_pars[fitted_pars$model=='m2',]$m),#0.1829639,8.392452e-05),#3.088107e-05, 8.257316e-05),  #6.902878e-06, 7.209415e-05),
+                     k = c(rrALL, fitted_pars[fitted_pars$model=='m1',]$k, fitted_pars[fitted_pars$model=='m2',]$k))#0.009642682,9.259975e-06))#1.648756e-06, 9.411515e-06))#4.633258e-07, 1.077945e-05))
 
 tra_fine <- seq(0, 1, 0.01)
 tra_pts  <- seq(0.05, 0.95, 0.05)
@@ -276,17 +299,19 @@ tba_fit <- bind_rows(lapply(model_ids, function(id) {
   tibble(model = id, tra = tra_fine, tba = calculate_TBA(tra_fine, pr$m, pr$k))
 })) %>% mutate(model = factor(model, levels = lvl))
 
-# tba_pts <- bind_rows(lapply(model_ids, function(id) {
-#   tibble(model = id, tra = tra_pts, tba = tba_plus(tra_pts, model_funs[[id]]))
-# })) %>% mutate(model = factor(model, levels = lvl))
-tba_pts <- readRDS('stan_fitting/outputs/fitting_results.rds') %>%
-  filter(type == 'data')
+tba_pts <- bind_rows(lapply(model_ids, function(id) {
+  tibble(model = id,
+         tra = tra_pts,
+         tbaextra = tba_plus(tra_pts, model_funs[[id]]))
+})) %>% mutate(model = factor(model, levels = lvl))
+# tba_pts <- readRDS('stan_fitting/outputs/fitting_results.rds') %>%
+#   filter(type == 'data')
 
 p_c <- ggplot() +
   geom_abline(slope = 1, intercept = 0, linetype = 'dashed', colour = 'grey40', linewidth = 0.4) +
   geom_line(data = tba_fit, aes(x = tra, y = tba, colour = model), linewidth = 0.7) +
-  geom_point(data = tba_pts, aes(x = tra, y = tbaextra, colour = model),
-             shape = 21, fill = 'white', size = 1.3, stroke = 0.5) +
+  # geom_point(data = tba_pts, aes(x = tra, y = tbaextra, colour = model),
+  #            shape = 21, fill = 'white', size = 1.3, stroke = 0.5) +
   annotate('text', x = 0.30, y = 0.40, label = 'TBA+ = TRA', size = 2.2, colour = 'grey35', hjust = 0.5) +
   annotate('text', x = 0.02, y = 0.99, hjust = 0, vjust = 1, size = 2.1, colour = 'grey30', lineheight = 0.95,
            label = 'points: discrete model\nlines: NegBin fit') +
@@ -346,7 +371,8 @@ facet_age <- facet_wrap(~age_lab, ncol = 1, scales = 'free_y')
 xs        <- scale_x_continuous(limits = c(-1, 3.5), breaks = -1:3)
 xlab_yrs  <- 'Years since completion of TBV primary series'
 vlines    <- list(geom_vline(xintercept = 0, linetype = 'dashed', colour = 'grey45', linewidth = 0.3),  # primary
-                  geom_vline(xintercept = 1, linetype = 'dotted', colour = 'grey45', linewidth = 0.3))  # booster
+                  geom_vline(xintercept = 1, linetype = 'dotted', colour = 'grey45', linewidth = 0.3),  # booster
+                  geom_vline(xintercept = 2, linetype = 'dotted', colour = 'grey45', linewidth = 0.3))  # booster
 
 # Make dataset of final values and calculate percent of cases averted for each model relative to the baseline of no vaccination
 
@@ -385,7 +411,8 @@ make_epi_fig <- function(ages_vaccinated) {
     filter(model == 'm0') %>%
     mutate(model              = factor('none', levels = lvl),
            clinical_med       = clinical_baseline_med,
-           cumul_clinical_med = cumul_clinical_baseline_med)
+           cumul_clinical_med = cumul_clinical_baseline_med,
+           lm_prevalence_2_10_med = lm_prevalence_2_10_baseline_med)
   # models are identical before the vaccine: draw them only from just before TBV onwards
   inc <- bind_rows(none, dv) %>% filter(model == 'none' | yrs >= 0)
 
@@ -419,7 +446,9 @@ make_epi_fig <- function(ages_vaccinated) {
 
   # Prevalence is population-wide: use the all-ages rows; pre-vaccine stretch drawn once as 'No TBV'
   prev <- dv %>% filter(age_group == '0-200')
-  prev <- bind_rows(prev %>% filter(model == 'm0', yrs < 0) %>% mutate(model = factor('none', levels = lvl)),
+  prev <- bind_rows(prev %>% filter(model == 'm0') %>%
+                      mutate(model = factor('none', levels = lvl),
+                             lm_prevalence_2_10_med = lm_prevalence_2_10_baseline_med),
                     prev %>% filter(yrs >= 0))
 
   p_d <- ggplot(prev, aes(x = yrs, y = lm_prevalence_2_10_med, colour = model)) +

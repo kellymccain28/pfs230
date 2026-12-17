@@ -15,22 +15,36 @@ step2_samples <- rstan::extract(step2_fit, pars = c("floor_p", "mult", "scale", 
 saveRDS(step1_samples, 'stan_fitting/outputs/step1_postdraws.rds')
 saveRDS(step2_samples, 'stan_fitting/outputs/step2_postdraws.rds')
 
-oocysts <- seq(1, 100)
+set.seed(123)
+oocysts <- rnbinom(2*(10^7), mu = mALL, size = rrALL) # get distribution of oocysts with no vaccine (including zeros)
+oocysts <- oocysts[oocysts>0]
+
 sims <- expand.grid(sim = 1:length(step1_samples$alpha),
                     oocysts = oocysts)
 n <- nrow(sims)
 s <- sims$sim
 
 # Step 1: oocysts -> total spz
+# deterministic
 sims$spz_total_mean <- sims$oocysts * step1_samples$beta[s] / (1 + sims$oocysts / step1_samples$alpha[s])
-sims$spz_total      <- rnbinom(n, mu = sims$spz_total_mean, size = step1_samples$phi[s])
+# mosquito to mosquito variability in step 1 (around that mean above)
+sims$spz_total      <- rnbinom(n,
+                               mu = sims$spz_total_mean,
+                               size = step1_samples$phi[s])
 
 # Step 2: total spz -> spz per bite (same draw s of the step 2 parameters)
-sims$spz_per_bite_median <- sims$spz_total *
+# no step 1 noise
+sims$spz_per_bite_mean_det <- sims$spz_total_mean *
+  (step2_samples$floor_p[s] + step2_samples$mult[s] / (1 + sims$spz_total_mean / step2_samples$scale[s]))
+# step 1 noise
+sims$spz_per_bite_mean <- sims$spz_total *
   (step2_samples$floor_p[s] + step2_samples$mult[s] / (1 + sims$spz_total / step2_samples$scale[s]))
-sims$spz_per_bite <- rlnorm(n, log(sims$spz_per_bite_median), step2_samples$sigma[s])
+# lognormal draw, full predictive draw
+sims$spz_per_bite <- rlnorm(n,
+                            meanlog = log(sims$spz_per_bite_mean) - p2$sigma[s]^2 / 2, # get the mean
+                            sdlog = step2_samples$sigma[s])
 
-saveRDS(sims, 'stan_fitting/outputs/posterior_draws_steps1and2.rds')
+saveRDS(sims, 'stan_fitting/outputs/posterior_sims_steps1and2.rds')
 
 # Plot
 # ggplot(sims) +
